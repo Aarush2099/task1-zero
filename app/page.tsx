@@ -1,4 +1,5 @@
 import { getNetRevenue, getOrderSummary } from "@/lib/metrics";
+import Chat from "./Chat";
 
 const startDate = "2025-05-01";
 const endDate = "2025-10-31";
@@ -33,6 +34,7 @@ export default function Home() {
           <strong>{money.format(summary.averageOrderValue)}</strong>
         </article>
       </section>
+      <Chat />
     </main>
   );
 }

@@ -43,3 +43,35 @@ npm test
 npm run typecheck
 npm run lint
 ```
+
+### OpenRouter chat setup
+
+Copy `.env.example` to `.env.local` and add your OpenRouter API key to the local
+file. `.env.local` is ignored by Git; do not commit or share it.
+
+```powershell
+if (-not (Test-Path .env.local)) { Copy-Item .env.example .env.local }
+```
+
+## Model Choice & Live Route Verification
+
+The chat route uses the exact OpenRouter model ID `openrouter/free`. This free
+models router selects a free model that supports the request's required
+capabilities, including tool calling. See the
+[OpenRouter Free Models Router documentation](https://openrouter.ai/docs/guides/routing/routers/free-router).
+
+Start the app with `npm run dev`, then run this in Windows PowerShell:
+
+```powershell
+'{"messages":[{"role":"user","content":"Which jackets came back last week?"}]}' | curl.exe --no-buffer --request POST "http://localhost:3000/api/chat" --header "Content-Type: application/json" --data-binary "@-"
+```
+
+### Captured output
+
+The output below is the exact result provided for the request. It is an error
+response, not a successful metrics answer; no tool calls or metric values were
+returned.
+
+```json
+{"error":"Expected property name or '}' in JSON at position 1 (line 1 column 2)"}
+```
