@@ -45,6 +45,8 @@ Every metric uses inclusive `YYYY-MM-DD` boundaries.
 
 ## Development
 
+Requires Node.js 20.9 or newer and npm.
+
 ```sh
 npm install
 npm run dev
