@@ -30,7 +30,7 @@ type ToolName =
 type ToolInvocation = {
   id: string;
   name: ToolName;
-  status: "loading" | "success" | "error";
+  status: "loading" | "retrying" | "success" | "error" | "superseded";
   result?: unknown;
   error?: string;
 };
@@ -67,6 +67,15 @@ const toolLabels: Record<ToolName, string> = {
   get_repeat_customer_share: "Loading repeat customer metrics…",
   get_repeat_customer_share_series: "Loading repeat customer trend chart…",
 };
+
+function isPendingTool(status: ToolInvocation["status"]): boolean {
+  return status === "loading" || status === "retrying";
+}
+
+function loadingLabel(tool: ToolInvocation): string {
+  if (tool.status !== "retrying") return toolLabels[tool.name];
+  return `Retrying ${toolLabels[tool.name].slice("Loading ".length)}`;
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -161,7 +170,9 @@ function ChartError({ message }: { message: string }) {
 function renderToolResults(tools: ToolInvocation[]) {
   const visuals = [];
   const metricTools = tools.filter(
-    (tool) => tool.name === "get_net_revenue" || tool.name === "get_order_summary",
+    (tool) =>
+      tool.status !== "superseded" &&
+      (tool.name === "get_net_revenue" || tool.name === "get_order_summary"),
   );
   const revenueTool = metricTools.find(
     (tool) => tool.name === "get_net_revenue" && tool.status === "success",
@@ -176,10 +187,10 @@ function renderToolResults(tools: ToolInvocation[]) {
     ? summaryTool.result
     : undefined;
   const metricPendingRevenue = metricTools.some(
-    (tool) => tool.name === "get_net_revenue" && tool.status === "loading",
+    (tool) => tool.name === "get_net_revenue" && isPendingTool(tool.status),
   );
   const metricPendingSummary = metricTools.some(
-    (tool) => tool.name === "get_order_summary" && tool.status === "loading",
+    (tool) => tool.name === "get_order_summary" && isPendingTool(tool.status),
   );
 
   if (metricTools.length > 0) {
@@ -204,13 +215,13 @@ function renderToolResults(tools: ToolInvocation[]) {
         );
       }
     } else {
-      const pendingTool = metricTools.find((tool) => tool.status === "loading");
+      const pendingTool = metricTools.find((tool) => isPendingTool(tool.status));
       if (pendingTool) {
         visuals.push(
           <ChartLoadingSkeleton
             key="revenue-summary-loading"
             shape="metrics"
-            label={toolLabels[pendingTool.name]}
+            label={loadingLabel(pendingTool)}
           />,
         );
       }
@@ -224,11 +235,14 @@ function renderToolResults(tools: ToolInvocation[]) {
   }
 
   tools
-    .filter((tool) => tool.name === "get_top_selling_products")
+    .filter(
+      (tool) =>
+        tool.name === "get_top_selling_products" && tool.status !== "superseded",
+    )
     .forEach((tool) => {
-      if (tool.status === "loading") {
+      if (isPendingTool(tool.status)) {
         visuals.push(
-          <ChartLoadingSkeleton key={tool.id} shape="bar" label={toolLabels[tool.name]} />,
+          <ChartLoadingSkeleton key={tool.id} shape="bar" label={loadingLabel(tool)} />,
         );
       } else if (tool.status === "error") {
         visuals.push(<ChartError key={tool.id} message={tool.error ?? "Unable to load top products."} />);
@@ -240,11 +254,14 @@ function renderToolResults(tools: ToolInvocation[]) {
     });
 
   tools
-    .filter((tool) => tool.name === "get_returned_products")
+    .filter(
+      (tool) =>
+        tool.name === "get_returned_products" && tool.status !== "superseded",
+    )
     .forEach((tool) => {
-      if (tool.status === "loading") {
+      if (isPendingTool(tool.status)) {
         visuals.push(
-          <ChartLoadingSkeleton key={tool.id} shape="table" label={toolLabels[tool.name]} />,
+          <ChartLoadingSkeleton key={tool.id} shape="table" label={loadingLabel(tool)} />,
         );
       } else if (tool.status === "error") {
         visuals.push(<ChartError key={tool.id} message={tool.error ?? "Unable to load returned products."} />);
@@ -257,8 +274,9 @@ function renderToolResults(tools: ToolInvocation[]) {
 
   const repeatTools = tools.filter(
     (tool) =>
-      tool.name === "get_repeat_customer_share" ||
-      tool.name === "get_repeat_customer_share_series",
+      tool.status !== "superseded" &&
+      (tool.name === "get_repeat_customer_share" ||
+        tool.name === "get_repeat_customer_share_series"),
   );
   if (repeatTools.length > 0) {
     const points: RepeatCustomerShareMetric[] = [];
@@ -277,17 +295,17 @@ function renderToolResults(tools: ToolInvocation[]) {
       }
     }
     points.sort((left, right) => left.startDate.localeCompare(right.startDate));
-    const pending = repeatTools.some((tool) => tool.status === "loading");
+    const pending = repeatTools.some((tool) => isPendingTool(tool.status));
     const failed = repeatTools.filter((tool) => tool.status === "error");
     const onePeriod = points.length === 1 && !pending;
 
     if (points.length > 1 || (points.length === 1 && pending)) {
       visuals.push(<RepeatCustomerLineChart key="repeat-trend" points={points} />);
       if (pending) {
-        const pendingTool = repeatTools.find((tool) => tool.status === "loading");
+        const pendingTool = repeatTools.find((tool) => isPendingTool(tool.status));
         if (pendingTool) {
           visuals.push(
-            <ChartLoadingSkeleton key="repeat-loading" shape="line" label={toolLabels[pendingTool.name]} />,
+            <ChartLoadingSkeleton key="repeat-loading" shape="line" label={loadingLabel(pendingTool)} />,
           );
         }
       }
@@ -304,13 +322,13 @@ function renderToolResults(tools: ToolInvocation[]) {
         />,
       );
     } else if (pending) {
-      const pendingTool = repeatTools.find((tool) => tool.status === "loading");
+      const pendingTool = repeatTools.find((tool) => isPendingTool(tool.status));
       if (pendingTool) {
         visuals.push(
           <ChartLoadingSkeleton
             key="repeat-loading"
             shape={toolShapes[pendingTool.name]}
-            label={toolLabels[pendingTool.name]}
+            label={loadingLabel(pendingTool)}
           />,
         );
       }
@@ -402,44 +420,60 @@ export default function Chat() {
           appendAssistantContent(data.content);
         } else if (eventName === "tool_call" && isToolName(data.name)) {
           const toolName = data.name;
+          const toolId = typeof data.id === "string" ? data.id : `${Date.now()}`;
+          const previousTools = (message: Message) =>
+            (message.tools ?? []).map((tool) =>
+              tool.name === toolName && tool.status === "retrying"
+                ? { ...tool, status: "superseded" as const }
+                : tool,
+            );
           updateAssistant((message) => ({
             ...message,
             checking: false,
             tools: [
-              ...(message.tools ?? []),
+              ...previousTools(message),
               {
-                id: typeof data.id === "string" ? data.id : `${Date.now()}`,
+                id: toolId,
                 name: toolName,
-                status: "loading",
+                status: "loading" as const,
               },
             ],
           }));
         } else if (eventName === "tool_result" && typeof data.id === "string") {
+          const result = data.result;
+          const toolError =
+            data.isError === true &&
+            isRecord(result) &&
+            typeof result.error === "string"
+              ? result.error
+              : undefined;
+          const resultStatus: ToolInvocation["status"] =
+            toolError === undefined ? "success" : "retrying";
           updateAssistant((message) => ({
             ...message,
             tools: (message.tools ?? []).map((tool) =>
               tool.id === data.id
-                ? { ...tool, status: "success", result: data.result }
-                : tool,
-            ),
-          }));
-        } else if (
-          eventName === "tool_error" &&
-          typeof data.id === "string" &&
-          typeof data.message === "string"
-        ) {
-          updateAssistant((message) => ({
-            ...message,
-            tools: (message.tools ?? []).map((tool) =>
-              tool.id === data.id
-                ? { ...tool, status: "error", error: data.message as string }
+                ? {
+                    ...tool,
+                    status: resultStatus,
+                    result,
+                    error: toolError,
+                  }
                 : tool,
             ),
           }));
         } else if (eventName === "error" && typeof data.message === "string") {
           streamError = data.message;
         } else if (eventName === "done") {
-          updateAssistant((message) => ({ ...message, checking: false }));
+          updateAssistant((message) => ({
+            ...message,
+            checking: false,
+            tools: (message.tools ?? []).map((tool) =>
+              tool.status === "retrying"
+                ? { ...tool, status: "error" }
+                : tool,
+            ),
+          }));
         }
       };
 
@@ -467,7 +501,7 @@ export default function Chat() {
         checking: false,
         error: message,
         tools: (assistant.tools ?? []).map((tool) =>
-          tool.status === "loading"
+          isPendingTool(tool.status)
             ? { ...tool, status: "error", error: message }
             : tool,
         ),

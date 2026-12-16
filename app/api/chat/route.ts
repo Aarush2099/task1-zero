@@ -37,7 +37,7 @@ type Tool = {
 };
 
 const referenceDate = new Date(2025, 9, 27);
-const systemPrompt = `You are a helpful store metrics assistant. Answer merchant questions using the provided tools and never invent metrics. Resolve natural-language date phrases with resolve_date_range using its fixed reference date of 2025-10-27 before calling a metric. The dataset uses the product category "Outerwear" for jackets, so use category "Outerwear" for jacket return questions. For trend questions about repeat-customer share over time, call get_repeat_customer_share_series to return monthly points. Explain the dates used in your final answer. Keep the final answer to one concise prose takeaway, using Markdown formatting only where useful. Do not create Markdown tables or repeat row-by-row values already shown in the chart or table. If a tool returns no matching results, clearly say that no results were found for the requested period.`;
+const systemPrompt = `You are a helpful store metrics assistant. Answer merchant questions using the provided tools and never invent metrics. Resolve natural-language date phrases with resolve_date_range using its fixed reference date of 2025-10-27 before calling a metric. The dataset uses the product category "Outerwear" for jackets, so use category "Outerwear" for jacket return questions. For trend questions about repeat-customer share over time, call get_repeat_customer_share_series to return monthly points. If a tool result contains an error and a hint, use them to correct the arguments and retry the tool; do not repeat the same invalid arguments. Explain the dates used in your final answer. Keep the final answer to one concise prose takeaway, using Markdown formatting only where useful. Do not create Markdown tables or repeat row-by-row values already shown in the chart or table. If a tool returns no matching results, clearly say that no results were found for the requested period.`;
 
 const dateProperties = {
   startDate: {
@@ -49,6 +49,18 @@ const dateProperties = {
     description: "Inclusive end date in YYYY-MM-DD format.",
   },
 };
+
+const toolArgumentKeys: Record<string, readonly string[]> = {
+  resolve_date_range: ["phrase"],
+  get_net_revenue: ["startDate", "endDate"],
+  get_returned_products: ["startDate", "endDate", "category"],
+  get_top_selling_products: ["startDate", "endDate", "limit"],
+  get_repeat_customer_share: ["startDate", "endDate"],
+  get_repeat_customer_share_series: ["startDate", "endDate"],
+  get_order_summary: ["startDate", "endDate"],
+};
+
+const maxToolRounds = 5;
 
 const tools: Tool[] = [
   {
@@ -208,6 +220,14 @@ function parseToolCalls(value: unknown): ToolCall[] {
   });
 }
 
+function getToolCallArguments(rawArguments: string): unknown {
+  try {
+    return JSON.parse(rawArguments) as unknown;
+  } catch {
+    return rawArguments;
+  }
+}
+
 function parseCompletion(value: unknown): {
   content: string | null;
   toolCalls: ToolCall[];
@@ -258,6 +278,14 @@ function executeTool(name: string, rawArguments: string): unknown {
   if (!isRecord(args)) {
     throw new Error(`Arguments for "${name}" must be a JSON object.`);
   }
+  const allowedKeys = toolArgumentKeys[name];
+  if (!allowedKeys) {
+    throw new Error(`Unknown tool "${name}".`);
+  }
+  const unsupportedKey = Object.keys(args).find((key) => !allowedKeys.includes(key));
+  if (unsupportedKey) {
+    throw new Error(`Unsupported argument "${unsupportedKey}" for "${name}".`);
+  }
 
   if (name === "resolve_date_range") {
     return resolveDateRange(getString(args, "phrase"), referenceDate);
@@ -268,16 +296,22 @@ function executeTool(name: string, rawArguments: string): unknown {
     case "get_net_revenue":
       return getNetRevenue(startDate, endDate);
     case "get_returned_products":
+      if (args.category !== undefined && typeof args.category !== "string") {
+        throw new Error('Tool argument "category" must be a string.');
+      }
       return getReturnedProducts(
         startDate,
         endDate,
-        typeof args.category === "string" ? args.category : undefined,
+        args.category,
       );
     case "get_top_selling_products":
+      if (args.limit !== undefined && typeof args.limit !== "number") {
+        throw new Error('Tool argument "limit" must be a number.');
+      }
       return getTopSellingProducts(
         startDate,
         endDate,
-        typeof args.limit === "number" ? args.limit : undefined,
+        args.limit,
       );
     case "get_repeat_customer_share":
       return getRepeatCustomerShare(startDate, endDate);
@@ -292,6 +326,14 @@ function executeTool(name: string, rawArguments: string): unknown {
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : "An unexpected error occurred.";
+}
+
+function toolErrorResult(error: unknown): { error: string; hint: string } {
+  return {
+    error: errorMessage(error),
+    hint:
+      "Correct the arguments and retry. Use inclusive YYYY-MM-DD dates anchored on 2025-10-27, with startDate on or before endDate, and use supported metric arguments and filters.",
+  };
 }
 
 async function requestOpenRouter(
@@ -416,7 +458,7 @@ export async function POST(request: Request): Promise<Response> {
           const resolvedRanges = new Map<string, boolean>();
           let completed = false;
 
-          for (let round = 0; round < 5; round += 1) {
+          for (let round = 0; round < maxToolRounds; round += 1) {
             const response = await requestOpenRouter(
               messages,
               apiKey,
@@ -436,11 +478,10 @@ export async function POST(request: Request): Promise<Response> {
               tool_calls: completion.toolCalls,
             });
             for (const toolCall of completion.toolCalls) {
-              const args: unknown = JSON.parse(toolCall.function.arguments);
               controller.enqueue(encoder.encode(sseEvent("tool_call", {
                 id: toolCall.id,
                 name: toolCall.function.name,
-                arguments: args,
+                arguments: getToolCallArguments(toolCall.function.arguments),
               })));
               await new Promise<void>((resolve) => setTimeout(resolve, 0));
 
@@ -451,19 +492,32 @@ export async function POST(request: Request): Promise<Response> {
                   toolCall.function.arguments,
                 );
               } catch (error) {
+                const result = toolErrorResult(error);
                 controller.enqueue(encoder.encode(sseEvent("tool_error", {
                   id: toolCall.id,
                   name: toolCall.function.name,
-                  message: errorMessage(error),
+                  message: result.error,
+                  hint: result.hint,
+                  recoverable: true,
                 })));
-                throw error;
+                controller.enqueue(encoder.encode(sseEvent("tool_result", {
+                  id: toolCall.id,
+                  name: toolCall.function.name,
+                  result,
+                  isError: true,
+                })));
+                messages.push({
+                  role: "tool",
+                  tool_call_id: toolCall.id,
+                  content: JSON.stringify(result),
+                });
+                continue;
               }
               let result = rawResult;
-              if (toolCall.function.name === "resolve_date_range" && isRecord(args)) {
+              if (toolCall.function.name === "resolve_date_range" && isRecord(rawResult)) {
                 const startDate = getString(rawResult, "startDate");
                 const endDate = getString(rawResult, "endDate");
-                const isPartialPeriod = isRecord(rawResult) &&
-                  rawResult.isPartialPeriod === true;
+                const isPartialPeriod = rawResult.isPartialPeriod === true;
                 resolvedRanges.set(`${startDate}:${endDate}`, isPartialPeriod);
               } else if (isRecord(rawResult)) {
                 const startDate = rawResult.startDate;
@@ -491,7 +545,9 @@ export async function POST(request: Request): Promise<Response> {
           }
 
           if (!completed) {
-            throw new Error("The assistant exceeded the allowed tool-call rounds.");
+            throw new Error(
+              `The assistant exceeded the allowed ${maxToolRounds} tool-call rounds.`,
+            );
           }
 
           const streamResponse = await requestOpenRouter(
