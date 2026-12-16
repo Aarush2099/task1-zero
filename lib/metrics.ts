@@ -37,6 +37,10 @@ export interface RepeatCustomerShareMetric extends DateRange {
   percentage: number;
 }
 
+export interface RepeatCustomerShareSeriesMetric extends DateRange {
+  points: RepeatCustomerShareMetric[];
+}
+
 export interface OrderSummaryMetric extends DateRange {
   orderCount: number;
   averageOrderValue: number;
@@ -211,6 +215,30 @@ export function getRepeatCustomerShare(
         ? 0
         : Math.round((numerator / denominator) * 10000) / 100,
   };
+}
+
+export function getRepeatCustomerShareSeries(
+  startDate: string,
+  endDate: string,
+): RepeatCustomerShareSeriesMetric {
+  const range = getRange(startDate, endDate);
+  const points: RepeatCustomerShareMetric[] = [];
+  let monthStart = new Date(`${range.startDate}T00:00:00.000Z`);
+  const rangeEnd = new Date(`${range.endDate}T00:00:00.000Z`);
+
+  while (monthStart <= rangeEnd) {
+    const monthEnd = new Date(
+      Date.UTC(monthStart.getUTCFullYear(), monthStart.getUTCMonth() + 1, 0),
+    );
+    const pointStart = dateKey(monthStart);
+    const pointEnd = dateKey(monthEnd < rangeEnd ? monthEnd : rangeEnd);
+    points.push(getRepeatCustomerShare(pointStart, pointEnd));
+    monthStart = new Date(
+      Date.UTC(monthStart.getUTCFullYear(), monthStart.getUTCMonth() + 1, 1),
+    );
+  }
+
+  return { ...range, points };
 }
 
 export function getOrderSummary(

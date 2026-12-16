@@ -13,27 +13,37 @@ export default function Home() {
   });
 
   return (
-    <main>
-      <p className="muted">Store order history · May–October 2025</p>
-      <h1>Store Order Metrics</h1>
-      <p className="muted">
-        A small metrics layer for order revenue, product performance, returns,
-        and customer activity.
-      </p>
-      <section className="summary" aria-label="Order summary">
-        <article className="card">
-          <p>Net revenue</p>
-          <strong>{money.format(revenue.netRevenue)}</strong>
-        </article>
-        <article className="card">
-          <p>Orders</p>
-          <strong>{summary.orderCount}</strong>
-        </article>
-        <article className="card">
-          <p>Average order value</p>
-          <strong>{money.format(summary.averageOrderValue)}</strong>
-        </article>
+    <main className="dashboard-shell">
+      <header className="dashboard-header">
+        <p className="eyebrow">Merchant analytics · May–October 2025</p>
+        <h1>Your store, in focus.</h1>
+        <p className="dashboard-intro">
+          Explore sales, product returns, and customer behavior. Ask a question
+          below to get a chart grounded in your order history.
+        </p>
+      </header>
+
+      <section aria-labelledby="overview-heading">
+        <div className="overview-heading">
+          <h2 id="overview-heading">Store overview</h2>
+          <p>May 1 – October 31, 2025</p>
+        </div>
+        <div className="summary">
+          <article className="card">
+            <p>Net revenue</p>
+            <strong>{money.format(revenue.netRevenue)}</strong>
+          </article>
+          <article className="card">
+            <p>Orders</p>
+            <strong>{summary.orderCount.toLocaleString("en-US")}</strong>
+          </article>
+          <article className="card">
+            <p>Average order value</p>
+            <strong>{money.format(summary.averageOrderValue)}</strong>
+          </article>
+        </div>
       </section>
+
       <Chat />
     </main>
   );

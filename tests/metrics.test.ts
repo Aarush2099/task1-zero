@@ -4,6 +4,7 @@ import {
   getNetRevenue,
   getOrderSummary,
   getRepeatCustomerShare,
+  getRepeatCustomerShareSeries,
   getReturnedProducts,
   getTopSellingProducts,
 } from "../lib/metrics";
@@ -114,6 +115,20 @@ describe("order metrics", () => {
       denominator: 18,
       percentage: 38.89,
     });
+  });
+
+  it("returns chronological monthly repeat-customer points within the requested range", () => {
+    const series = getRepeatCustomerShareSeries("2025-06-15", "2025-08-10");
+
+    expect(series).toMatchObject({
+      startDate: "2025-06-15",
+      endDate: "2025-08-10",
+    });
+    expect(series.points.map(({ startDate, endDate }) => [startDate, endDate])).toEqual([
+      ["2025-06-15", "2025-06-30"],
+      ["2025-07-01", "2025-07-31"],
+      ["2025-08-01", "2025-08-10"],
+    ]);
   });
 
   it("counts unique orders and computes average net order value", () => {

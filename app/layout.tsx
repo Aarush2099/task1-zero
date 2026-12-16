@@ -2,8 +2,8 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Store Order Metrics",
-  description: "Order and returns metrics for the store order history dataset.",
+  title: "Merchant Analytics | Store Order Metrics",
+  description: "Explore store sales, product returns, and customer trends.",
 };
 
 export default function RootLayout({

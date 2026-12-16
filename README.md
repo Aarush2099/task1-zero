@@ -28,6 +28,20 @@ Every metric uses inclusive `YYYY-MM-DD` boundaries.
   percentage. Customer IDs are deduplicated across order lines and orders.
 - `getOrderSummary(startDate, endDate)` returns distinct order count and
   average order value, calculated as net revenue divided by distinct orders.
+- `getRepeatCustomerShareSeries(startDate, endDate)` returns one repeat-customer
+  share point per calendar month, clipped to the requested inclusive range, for
+  customer trend questions.
+
+## Chart Choices
+
+- **Net revenue and order summary — metrics card:** pairs headline totals and
+  AOV for the exact date range, with a badge for partial periods.
+- **Top-selling products — bar:** compares product units sold and net revenue
+  side by side, with labeled axes and tooltips.
+- **Returned products — table:** makes each product's returned units and
+  refunded amount easy to scan and compare.
+- **Repeat-customer share — line:** shows monthly share points together so
+  merchants can see whether the trend is growing over time.
 
 ## Development
 

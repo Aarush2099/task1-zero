@@ -3,6 +3,7 @@ import {
   getNetRevenue,
   getOrderSummary,
   getRepeatCustomerShare,
+  getRepeatCustomerShareSeries,
   getReturnedProducts,
   getTopSellingProducts,
 } from "@/lib/metrics";
@@ -36,7 +37,7 @@ type Tool = {
 };
 
 const referenceDate = new Date(2025, 9, 27);
-const systemPrompt = `You are a helpful store metrics assistant. Answer merchant questions using the provided tools and never invent metrics. Resolve natural-language date phrases with resolve_date_range using its fixed reference date of 2025-10-27 before calling a metric. The dataset uses the product category "Outerwear" for jackets, so use category "Outerwear" for jacket return questions. Explain the dates used in your final answer.`;
+const systemPrompt = `You are a helpful store metrics assistant. Answer merchant questions using the provided tools and never invent metrics. Resolve natural-language date phrases with resolve_date_range using its fixed reference date of 2025-10-27 before calling a metric. The dataset uses the product category "Outerwear" for jackets, so use category "Outerwear" for jacket return questions. For trend questions about repeat-customer share over time, call get_repeat_customer_share_series to return monthly points. Explain the dates used in your final answer.`;
 
 const dateProperties = {
   startDate: {
@@ -131,6 +132,20 @@ const tools: Tool[] = [
       name: "get_repeat_customer_share",
       description:
         "Answer the merchant question 'What share of customers are repeat customers?' for an inclusive order-date range.",
+      parameters: {
+        type: "object",
+        properties: dateProperties,
+        required: ["startDate", "endDate"],
+        additionalProperties: false,
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "get_repeat_customer_share_series",
+      description:
+        "Answer trend questions such as 'Are repeat customers growing?' with one repeat-customer share point per calendar month in the inclusive date range. Use this instead of get_repeat_customer_share for trends.",
       parameters: {
         type: "object",
         properties: dateProperties,
@@ -266,6 +281,8 @@ function executeTool(name: string, rawArguments: string): unknown {
       );
     case "get_repeat_customer_share":
       return getRepeatCustomerShare(startDate, endDate);
+    case "get_repeat_customer_share_series":
+      return getRepeatCustomerShareSeries(startDate, endDate);
     case "get_order_summary":
       return getOrderSummary(startDate, endDate);
     default:
@@ -392,72 +409,98 @@ export async function POST(request: Request): Promise<Response> {
 
     const requestBody: unknown = await request.json();
     const messages = parseIncomingMessages(requestBody);
-    const traces: Array<{ name: string; arguments: unknown; result: unknown }> =
-      [];
-
-    let completed = false;
-    for (let round = 0; round < 5; round += 1) {
-      const response = await requestOpenRouter(
-        messages,
-        apiKey,
-        model,
-        false,
-        "auto",
-      );
-      const completion = parseCompletion(await response.json());
-      if (completion.toolCalls.length === 0) {
-        completed = true;
-        break;
-      }
-
-      messages.push({
-        role: "assistant",
-        content: completion.content,
-        tool_calls: completion.toolCalls,
-      });
-      for (const toolCall of completion.toolCalls) {
-        const args: unknown = JSON.parse(toolCall.function.arguments);
-        const result = executeTool(
-          toolCall.function.name,
-          toolCall.function.arguments,
-        );
-        traces.push({
-          name: toolCall.function.name,
-          arguments: args,
-          result,
-        });
-        messages.push({
-          role: "tool",
-          tool_call_id: toolCall.id,
-          content: JSON.stringify(result),
-        });
-      }
-    }
-    if (!completed) {
-      throw new Error("The assistant exceeded the allowed tool-call rounds.");
-    }
-
-    const streamResponse = await requestOpenRouter(
-      messages,
-      apiKey,
-      model,
-      true,
-      "none",
-    );
     const encoder = new TextEncoder();
     const body = new ReadableStream<Uint8Array>({
       async start(controller) {
         try {
-          for (const trace of traces) {
-            controller.enqueue(encoder.encode(sseEvent("tool_call", {
-              name: trace.name,
-              arguments: trace.arguments,
-            })));
-            controller.enqueue(encoder.encode(sseEvent("tool_result", {
-              name: trace.name,
-              result: trace.result,
-            })));
+          const resolvedRanges = new Map<string, boolean>();
+          let completed = false;
+
+          for (let round = 0; round < 5; round += 1) {
+            const response = await requestOpenRouter(
+              messages,
+              apiKey,
+              model,
+              false,
+              "auto",
+            );
+            const completion = parseCompletion(await response.json());
+            if (completion.toolCalls.length === 0) {
+              completed = true;
+              break;
+            }
+
+            messages.push({
+              role: "assistant",
+              content: completion.content,
+              tool_calls: completion.toolCalls,
+            });
+            for (const toolCall of completion.toolCalls) {
+              const args: unknown = JSON.parse(toolCall.function.arguments);
+              controller.enqueue(encoder.encode(sseEvent("tool_call", {
+                id: toolCall.id,
+                name: toolCall.function.name,
+                arguments: args,
+              })));
+              await new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+              let rawResult: unknown;
+              try {
+                rawResult = executeTool(
+                  toolCall.function.name,
+                  toolCall.function.arguments,
+                );
+              } catch (error) {
+                controller.enqueue(encoder.encode(sseEvent("tool_error", {
+                  id: toolCall.id,
+                  name: toolCall.function.name,
+                  message: errorMessage(error),
+                })));
+                throw error;
+              }
+              let result = rawResult;
+              if (toolCall.function.name === "resolve_date_range" && isRecord(args)) {
+                const startDate = getString(rawResult, "startDate");
+                const endDate = getString(rawResult, "endDate");
+                const isPartialPeriod = isRecord(rawResult) &&
+                  rawResult.isPartialPeriod === true;
+                resolvedRanges.set(`${startDate}:${endDate}`, isPartialPeriod);
+              } else if (isRecord(rawResult)) {
+                const startDate = rawResult.startDate;
+                const endDate = rawResult.endDate;
+                if (typeof startDate === "string" && typeof endDate === "string") {
+                  result = {
+                    ...rawResult,
+                    isPartialPeriod:
+                      resolvedRanges.get(`${startDate}:${endDate}`) ?? false,
+                  };
+                }
+              }
+
+              controller.enqueue(encoder.encode(sseEvent("tool_result", {
+                id: toolCall.id,
+                name: toolCall.function.name,
+                result,
+              })));
+              messages.push({
+                role: "tool",
+                tool_call_id: toolCall.id,
+                content: JSON.stringify(result),
+              });
+            }
           }
+
+          if (!completed) {
+            throw new Error("The assistant exceeded the allowed tool-call rounds.");
+          }
+
+          const streamResponse = await requestOpenRouter(
+            messages,
+            apiKey,
+            model,
+            true,
+            "none",
+          );
           await streamCompletion(streamResponse, controller, encoder);
           controller.enqueue(encoder.encode(sseEvent("done", {})));
         } catch (error) {
