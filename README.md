@@ -1,5 +1,7 @@
 # Store Order Metrics
 
+> **[Open the live merchant analytics dashboard](https://task1-zero.vercel.app)**
+
 Next.js (App Router, TypeScript) project with a typed metrics layer over the
 Shopify order history in [`data/orders.csv`](./data/orders.csv). The CSV stores
 one row per order line. Dates are parsed as UTC dates, numeric columns as
@@ -76,18 +78,29 @@ models router selects a free model that supports the request's required
 capabilities, including tool calling. See the
 [OpenRouter Free Models Router documentation](https://openrouter.ai/docs/guides/routing/routers/free-router).
 
-Start the app with `npm run dev`, then run this in Windows PowerShell:
+Run this in Windows PowerShell to query the deployed dashboard:
 
 ```powershell
-'{"messages":[{"role":"user","content":"Which jackets came back last week?"}]}' | curl.exe --no-buffer --request POST "http://localhost:3000/api/chat" --header "Content-Type: application/json" --data-binary "@-"
+$body = @{ messages = @(@{ role = 'user'; content = 'Which jackets came back the most last week?' }) } | ConvertTo-Json -Depth 5 -Compress
+$response = Invoke-WebRequest -Uri 'https://task1-zero.vercel.app/api/chat' -Method Post -ContentType 'application/json' -Body $body -TimeoutSec 180 -UseBasicParsing
+$response.Content
 ```
 
 ### Captured output
 
-The output below is the exact result provided for the request. It is an error
-response, not a successful metrics answer; no tool calls or metric values were
-returned.
+Selected tool-result events and the assistant takeaway from a successful live
+request made to `https://task1-zero.vercel.app/api/chat` with the question above.
+The tool-result JSON is copied from the response; the takeaway is the exact
+sentence assembled from its streamed text deltas.
 
-```json
-{"error":"Expected property name or '}' in JSON at position 1 (line 1 column 2)"}
+```text
+HTTP 200
+
+event: tool_result
+data: {"id":"call_e9b0ab2e147944c5a01696e4","name":"resolve_date_range","result":{"startDate":"2025-10-20","endDate":"2025-10-26","isPartialPeriod":false}}
+
+event: tool_result
+data: {"id":"call-e6f4ff92-af3f-4adc-9fd4-e6fd1aa903ef","name":"get_returned_products","result":{"startDate":"2025-10-20","endDate":"2025-10-26","products":[{"productId":"P-1001","productName":"Alpine Down Parka","unitsReturned":3,"refundedAmount":657},{"productId":"P-1002","productName":"Northridge Insulated Jacket","unitsReturned":1,"refundedAmount":135.15}],"isPartialPeriod":false}}
+
+Assistant takeaway: **The Alpine Down Parka came back the most last week, with 3 units returned.**
 ```
