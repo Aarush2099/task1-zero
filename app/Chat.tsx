@@ -1,6 +1,8 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
 import type {
   OrderSummaryMetric,
   RepeatCustomerShareMetric,
@@ -519,7 +521,20 @@ export default function Chat() {
                 </span>
                 <strong>{message.role === "user" ? "You" : "Store assistant"}</strong>
               </div>
-              {message.content && <p className="message-content">{message.content}</p>}
+              {message.content && (
+                message.role === "assistant" ? (
+                  <div className="message-content assistant-markdown">
+                    <ReactMarkdown
+                      remarkPlugins={[remarkGfm]}
+                      components={{ table: () => null }}
+                    >
+                      {message.content}
+                    </ReactMarkdown>
+                  </div>
+                ) : (
+                  <p className="message-content">{message.content}</p>
+                )
+              )}
               {message.checking && (
                 <p className="checking-indicator" role="status">
                   <span className="checking-dot" />

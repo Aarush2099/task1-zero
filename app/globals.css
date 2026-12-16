@@ -260,6 +260,24 @@ input {
   white-space: pre-wrap;
 }
 
+.assistant-markdown > :first-child {
+  margin-top: 0;
+}
+
+.assistant-markdown > :last-child {
+  margin-bottom: 0;
+}
+
+.assistant-markdown p {
+  margin: 0.55rem 0;
+}
+
+.assistant-markdown ul,
+.assistant-markdown ol {
+  margin: 0.55rem 0;
+  padding-left: 1.35rem;
+}
+
 .checking-indicator {
   display: inline-flex;
   align-items: center;
